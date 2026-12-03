@@ -1,6 +1,7 @@
 """GEN-SIM -> shared DIGI/L1/RAW -> one HLT ntuple per TICL variant."""
 
 import argparse
+import importlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,21 @@ import shutil
 import subprocess
 
 DEFAULT_CONFIG = Path(__file__).with_name("gensim_config.py")
+
+
+def check_cmssw(cfg):
+    base = os.environ.get("CMSSW_BASE")
+    if (not base or os.environ.get("CMSSW_VERSION") != cfg["cmssw"] or
+            os.environ.get("SCRAM_ARCH") != cfg["scram_arch"]):
+        raise ValueError(f"Run cmsenv in {cfg['cmssw']} ({cfg['scram_arch']}) first")
+    for customise in cfg["digi_customise"] + cfg["hlt_customise"]:
+        module, function = customise.rsplit(".", 1)
+        try:
+            getattr(importlib.import_module(module.replace("/", ".")), function)
+        except (ImportError, AttributeError) as error:
+            raise ValueError(f"Cannot load {customise} in {base}; run setup for this CMSSW area "
+                             "from the framework directory") from error
+    return Path(base).resolve() / "src"
 
 
 def das_files(dataset):
@@ -71,6 +87,8 @@ def commands(cfg, filein, events, skip, seed, variants):
 
 
 def run(cfg, args):
+    if not args.dry_run:
+        check_cmssw(cfg)
     if args.filein:
         filein = args.filein
     elif args.dry_run:
@@ -87,8 +105,6 @@ def run(cfg, args):
             if name.startswith("hlt_"):
                 print(f"mv output.root output_{name[4:]}.root")
         return
-    if os.environ.get("CMSSW_VERSION") != cfg["cmssw"]:
-        raise ValueError(f"Run cmsenv in {cfg['cmssw']} (or select a matching --config)")
     work = Path(args.work_dir).resolve()
     work.mkdir(parents=True, exist_ok=True)
     if any(work.glob("*.root")):
@@ -103,9 +119,11 @@ def run(cfg, args):
 
 
 def prepare_condor(cfg, args):
-    if not args.cmssw_dir or not args.output_dir or not args.proxy:
-        raise ValueError("--condor requires --cmssw_dir, --output_dir and --proxy")
-    cmssw = Path(args.cmssw_dir).resolve()
+    if not args.output_dir or not args.proxy:
+        raise ValueError("--condor requires --output_dir and --proxy")
+    cmssw = check_cmssw(cfg)
+    if args.cmssw_dir and Path(args.cmssw_dir).resolve() != cmssw:
+        raise ValueError(f"--cmssw_dir must match the active CMSSW runtime: {cmssw}")
     if cmssw.name != "src" or cmssw.parent.name != cfg["cmssw"] or not cmssw.is_dir():
         raise ValueError(f"--cmssw_dir must point to {cfg['cmssw']}/src")
     if not Path(args.proxy).is_file():
@@ -192,7 +210,8 @@ def main(argv=None):
     parser.add_argument("--ticl", nargs="+", choices=["v4", "v5"], default=["v4", "v5"])
     parser.add_argument("--dry_run", action="store_true", help="Print commands without CMSSW or DAS")
     parser.add_argument("--condor", metavar="FARM", help="Prepare a new Condor farm; do not submit")
-    parser.add_argument("--cmssw_dir", help="Shared, compiled CMSSW src directory")
+    parser.add_argument("--cmssw_dir", help="Shared, compiled CMSSW src directory "
+                        "(default: active $CMSSW_BASE/src; must match)")
     parser.add_argument("--output_dir", help="Mounted shared output directory (e.g. /eos/user/...)")
     parser.add_argument("--proxy")
     parser.add_argument("--file_list", help="Optional offline manifest: filename nevents per line")

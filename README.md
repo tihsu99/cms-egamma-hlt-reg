@@ -45,19 +45,28 @@ The new workflow sets that option false: the diagnostic `egHLTRun3Tree` relies o
 products and positional two-particle assumptions; the matched ECAL/HGCal HLT trees remain
 active. Their HGCal hit map is filled independently of the diagnostic tree.
 
-For a fresh setup, run the following from the `cms-egamma-hlt-reg` directory.
-`setWorkflow.sh` checks out EGammaNtuples at the pinned revision above, checks and applies
-the companion patch, then compiles it. A checkout, patch or CMSSW build failure stops
-setup before the trainer is built.
+Activate an existing CMSSW area, then run setup from the `cms-egamma-hlt-reg` directory.
+`setWorkflow.sh` installs into the active `$CMSSW_BASE/src`; it never calls `cmsrel`.
+It checks the release and architecture against `gensim_config.py`, installs the HLT
+customisation if missing, applies the companion patch and compiles the packages.
+A checkout, patch or CMSSW build failure stops setup before the trainer is built.
 
 ```bash
-REG_WORKFLOW="$PWD"
-source setWorkflow.sh
+export REG_WORKFLOW="$PWD"
+export CMSSW_AREA=/absolute/path/to/CMSSW_16_1_0_pre2
+source /cvmfs/cms.cern.ch/cmsset_default.sh
+export SCRAM_ARCH=el9_amd64_gcc13
+cd "$CMSSW_AREA/src"
+cmsenv
 cd "$REG_WORKFLOW"
+source setWorkflow.sh
 ```
 
-The setup script creates a new CMSSW area; it does not update an existing checkout.
-For an existing checkout, inspect its local changes before applying the patch and rebuilding.
+Choose one existing area explicitly, even if several have the same release name.
+Setup can be repeated: existing clones and an already applied patch are reused. An
+EGammaNtuples checkout at a different revision, or a conflicting/partial patch, stops
+setup for inspection instead of resetting local changes. Successful setup returns to
+the framework directory. Keep old nested areas in place while jobs may still use them.
 The companion patch requires modern HLT rechits and `TFileService`; it is intended for
 this CMSSW baseline, not for processing old offline rechit collections unchanged.
 It addresses ROOT ownership in the plugin but does **not** establish the cause of a
@@ -104,6 +113,11 @@ condor_submit condor.sub
 Replace the EOS path; it must be mounted on the submit host so the output directories
 can be created. The default stage-out endpoint is `root://eosuser.cern.ch/`; change it
 for group EOS or another site. CMSSW must be compiled and visible on worker nodes.
+The farm uses the active `$CMSSW_BASE/src` by default. If supplied, `--cmssw_dir` must
+resolve to that same path. Preparation checks the configured release, architecture and
+customisation imports before querying DAS or creating output directories; local runs
+make the same checks before DIGI. The worker activates the recorded absolute CMSSW path
+itself, so it does not require an inherited `CMSSW_BASE`.
 Use a small pilot to measure memory/disk/runtime before increasing the configuration's
 Condor resources. Jobs that fail are held. Each job returns a diagnostics archive,
 including failed-stage logs, under `Farm_GenSim/logs/`; ROOT intermediates stay in scratch.
@@ -111,10 +125,37 @@ Final files are `v4/output_INDEX.root` and `v5/output_INDEX.root` under the outp
 If stage-out partly succeeds, inspect/remove the incomplete pair before retrying; files
 are not overwritten automatically.
 
-For preparation without DAS, pass `--file_list inputs.txt`, containing one
+For preparation without DAS (still requiring the configured CMSSW runtime), pass
+`--file_list inputs.txt`, containing one
 `/store/path/file.root NEVENTS` pair per line. The farm snapshots the runner and config;
 create a new farm after changing them. Keep the shared CMSSW build unchanged during a run.
 Do not feed this GEN-SIM path through the legacy `fillQueue_GenSim.py`/`setup_htcondor.py` pair.
+
+To test the farm's worker locally, set `FARM` to its absolute path and run:
+
+```bash
+export TESTDIR="$(mktemp -d "/tmp/${USER}_worker_test_XXXXXX")"
+printf 'TESTDIR=%s\n' "$TESTDIR"
+(
+  set -eo pipefail
+  cp "$FARM/gensimWorkflow.py" "$FARM/gensim_config.py" "$TESTDIR/"
+  # Disable only EOS uploads in this temporary worker copy.
+  sed '/^xrdcp /d' "$FARM/worker.sh" > "$TESTDIR/worker.sh"
+  read -r INPUT EVENTS SKIP INDEX SEED < "$FARM/files.txt"
+  NTEST=20
+  if [ "$EVENTS" -lt "$NTEST" ]; then NTEST="$EVENTS"; fi
+  cd "$TESTDIR"
+  export _CONDOR_SCRATCH_DIR="$TESTDIR"
+  bash -x ./worker.sh "$INPUT" "$NTEST" "$SKIP" "$INDEX" "$SEED" 2>&1 | tee worker.log
+)
+LOCAL_RC=$?
+printf 'Exit code: %s\nResults: %s\n' "$LOCAL_RC" "$TESTDIR"
+```
+
+Each test needs a new scratch directory. This exercises the worker's own environment
+setup and DIGI/HLT v4/v5 chain. It does not test EOS upload or Condor scheduling/resources.
+Inspect `work/digi.log`, `work/hlt_v4.log` and `work/hlt_v5.log`; require exit code zero
+and valid `work/output_v4.root` and `work/output_v5.root` before submitting the farm.
 
 #### Photon samples
 
@@ -164,6 +205,9 @@ Before starting, make sure to set your preferred working directory in:
  
 
 ### Setup Environment
+
+Activate the existing CMSSW area as described in [Ntuplizer prerequisite](#ntuplizer-prerequisite)
+before sourcing setup from the framework directory.
 
 ```
 source setWorkflow.sh
