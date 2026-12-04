@@ -208,6 +208,38 @@ the farm copies it as `gensim_config.py`, so it must not import the electron con
 
 #### Checks and training handoff
 
+For a quick DQM snapshot while jobs are still running, use PyROOT after `cmsenv`:
+
+```bash
+python3 plot_ntuple_dqm.py \
+  --input-dir /eos/cms/store/group/YOUR_GROUP/USERNAME/egamma_gensim/electron \
+  --output-dir DQM_Electron_$(date +%Y%m%d_%H%M%S) --max-files 100
+```
+
+Run separately for photons. The script reads the lowest-index matching
+`v4/output_INDEX.root` and `v5/output_INDEX.root` pairs; no merge is needed.
+`--max-files` limits the number of job pairs inspected (`-1` means all). Unpaired
+files are reported, and a corrupt file or missing tree/branch excludes both files
+of that pair. An empty tree is recorded with zero entries, not treated as corruption.
+Use a new output directory for each snapshot. Outputs are PNG/PDF overlays,
+`histograms.root`, and `summary.json` with the exact files used, rejected pairs,
+per-tree candidate counts, non-finite values, and histogram underflow/overflow counts.
+The plot configuration is copied into the output directory for the snapshot.
+Bins, branches and checks are isolated in `dqm_config.py`; use `--config` for a trusted
+custom Python configuration. No extra plotting packages are required beyond PyROOT.
+
+These are raw matched-supercluster counts, not event counts or reconstruction
+efficiencies; unmatched truth is absent, and v4/v5 candidates are not matched row by
+row. The default plots include `rawEnergy / eg_gen_energy`, stored energy response,
+features, and mean raw response versus matched gen pT and |eta|. Profiles include
+finite response tails outside the 1D display range; non-finite values and invalid
+gen-energy denominators are counted and excluded only from affected plots.
+At the pinned ntuplizer revision, `regressedEnergy` stores `sc.energy()`, not a new
+trained prediction; `clusterMaxDR=999` is a sentinel and appears in overflow;
+`nrHitsThreshold` is the event total repeated per candidate. ECAL and HGCal `rvar`
+have different definitions. This is ntuple monitoring, not a CMS DQM EDM file or
+confirmation of Condor exit status. An early completion snapshot may be biased.
+
 ```bash
 python3 -m unittest discover -s tests -v
 python3 htcondor_sample_production/merge.py --work_dir /eos/cms/store/group/YOUR_GROUP/USERNAME/egamma_gensim/v4
